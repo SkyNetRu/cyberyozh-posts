@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
 import { BackLink, primaryButtonClass, secondaryButtonClass } from "@/components/ui";
-import { getComments, getPost, getPostsPage } from "@/lib/api";
+import { getAllPosts, getComments, getPost, getPostsPage } from "@/lib/api";
 import { parsePostId, routes } from "@/lib/routes";
 import { capitalize, readingTimeMinutes, toParagraphs, toSnippet } from "@/lib/text";
 
@@ -95,21 +95,26 @@ async function CommentCount({ postId }: { postId: number }) {
   );
 }
 
+/** Prev/next by position in the post list: ids are not assumed to be contiguous. */
 async function PostPager({ id }: { id: number }) {
-  const { total } = await getPostsPage(1);
+  const posts = await getAllPosts();
+  const index = posts.findIndex((post) => post.id === id);
+  const prev = index > 0 ? posts[index - 1] : undefined;
+  const next = index >= 0 ? posts[index + 1] : undefined;
+
   return (
     <nav aria-label="Post navigation" className="ml-auto flex gap-2">
-      {id > 1 && (
+      {prev && (
         <Link
-          href={routes.post(id - 1)}
+          href={routes.post(prev.id)}
           className={secondaryButtonClass}
           aria-label="Previous post"
         >
           ←
         </Link>
       )}
-      {id < total && (
-        <Link href={routes.post(id + 1)} className={secondaryButtonClass} aria-label="Next post">
+      {next && (
+        <Link href={routes.post(next.id)} className={secondaryButtonClass} aria-label="Next post">
           →
         </Link>
       )}

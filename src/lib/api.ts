@@ -53,7 +53,7 @@ export async function getPostsPage(page: number): Promise<PostsPage> {
   return { posts, page, total, hasMore: start + posts.length < total };
 }
 
-/** All posts; used for the sitemap only. */
+/** All posts (one ~27 KB request, cached): sitemap and prev/next navigation. */
 export async function getAllPosts(): Promise<Post[]> {
   "use cache";
   cacheLife("hours");
