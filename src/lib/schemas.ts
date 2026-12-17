@@ -22,7 +22,16 @@ export const commentSchema = z.object({
   body: z.string(),
 });
 
+/** Response of our own `GET /api/posts?page=N` (validated on the client). */
+export const postsPageSchema = z.object({
+  posts: z.array(postSchema),
+  page: z.number().int().positive(),
+  total: z.number().int().nonnegative(),
+  hasMore: z.boolean(),
+});
+
 export type Post = z.infer<typeof postSchema>;
+export type PostsPage = z.infer<typeof postsPageSchema>;
 export type Comment = z.infer<typeof commentSchema>;
 
 export const newCommentSchema = z.object({

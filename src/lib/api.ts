@@ -4,7 +4,16 @@ import { cacheLife, cacheTag } from "next/cache";
 import { z } from "zod";
 
 import { ApiError, fetchWithRetry } from "./http";
-import { commentSchema, postSchema, type Comment, type NewComment, type Post } from "./schemas";
+import {
+  commentSchema,
+  postSchema,
+  type Comment,
+  type NewComment,
+  type Post,
+  type PostsPage,
+} from "./schemas";
+
+export type { PostsPage };
 
 const API_URL = (process.env.JSONPLACEHOLDER_URL ?? "https://jsonplaceholder.typicode.com").replace(
   /\/$/,
@@ -25,13 +34,6 @@ function request(path: string, init?: RequestInit): Promise<Response> {
 async function parse<T>(res: Response, schema: z.ZodType<T>): Promise<T> {
   return schema.parse(await res.json());
 }
-
-export type PostsPage = {
-  posts: Post[];
-  page: number;
-  total: number;
-  hasMore: boolean;
-};
 
 /**
  * One "Show More" page of posts. JSONPlaceholder supports json-server style
