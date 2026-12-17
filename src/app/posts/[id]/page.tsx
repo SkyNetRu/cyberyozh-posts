@@ -69,7 +69,7 @@ async function PostArticle({ params }: Pick<PageProps<"/posts/[id]">, "params">)
 
       <div className="space-y-5 text-lg leading-relaxed">
         {paragraphs.map((paragraph, i) => (
-          <p key={i}>{paragraph}.</p>
+          <p key={i}>{paragraph}</p>
         ))}
       </div>
 

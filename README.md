@@ -23,18 +23,21 @@ docker build -t cyberyozh-posts . && docker run --rm -p 3000:3000 cyberyozh-post
 # Local (Node ≥ 20.9)
 npm ci
 npm run dev                        # dev server
-npm run build && npm start         # production
+npm run build && npm start         # production (standalone server, same as Docker)
 ```
 
-> The build prerenders pages with data from JSONPlaceholder, so `docker build` needs network access.
+> The build prerenders the feed and the first 12 posts with data from JSONPlaceholder, so
+> `docker build` needs network access (GETs are retried with backoff). This is a deliberate
+> trade-off: instant first loads in exchange for a build-time dependency. If builds must work
+> offline, drop `generateStaticParams` and everything renders on first request instead.
 
-| Script              | What it does                                                                                                                                        |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm test`          | Unit tests (Vitest): routing table, parsing, validation, caching                                                                                    |
-| `npm run test:e2e`  | Playwright E2E against a production build (`E2E_CHANNEL=chrome` uses local Chrome; `E2E_BASE_URL=…` targets a running instance, e.g. the container) |
-| `npm run lint`      | ESLint (`eslint-config-next`)                                                                                                                       |
-| `npm run typecheck` | Generates route types and runs `tsc`                                                                                                                |
-| `npm run format`    | Prettier                                                                                                                                            |
+| Script              | What it does                                                                                                                                                      |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm test`          | Vitest: routing through Next's own matcher, API retries, Proxy cache, validation; component tests (Testing Library + jsdom) for the comments thread and Show More |
+| `npm run test:e2e`  | Playwright E2E against a production build (`E2E_CHANNEL=chrome` uses local Chrome; `E2E_BASE_URL=…` targets a running instance, e.g. the container)               |
+| `npm run lint`      | ESLint (`eslint-config-next`)                                                                                                                                     |
+| `npm run typecheck` | Generates route types and runs `tsc`                                                                                                                              |
+| `npm run format`    | Prettier                                                                                                                                                          |
 
 Env vars (all optional): `JSONPLACEHOLDER_URL` (API base), `SITE_URL` (absolute URLs for
 metadata/sitemap), `PORT`.
@@ -45,7 +48,8 @@ metadata/sitemap), `PORT`.
 segment must be the **whole** segment (`[id]`), so `post-[id]` is not a valid folder, and a
 catch-all `app/[slug]` would capture every top-level URL and push parsing into the page.
 
-Solution — two layers, one source of truth (`src/lib/routes.ts`):
+Solution — declarative routing plus a thin runtime guard, with the URL grammar defined once
+in `src/lib/routes.ts`:
 
 1. **`rewrites` in `next.config.ts`** map the public URLs onto ordinary internal routes:
    `/post-:id([1-9]\d{0,8})` → `/posts/[id]`, `/post-:id(...)-comments` → `/posts/[id]/comments`.
@@ -60,15 +64,18 @@ Solution — two layers, one source of truth (`src/lib/routes.ts`):
    - **real 404 status** for ids that don't exist (`/post-999`). With Cache Components the
      prerendered shell is sent immediately, which commits the response to `200`; a
      `notFound()` inside the page would only give a "soft 404" (`noindex`, status 200). The
-     Proxy runs before rendering, checks existence (memoised in-process with TTLs, concurrent
-     lookups deduplicated, fails open if the API is down) and rewrites to the not-found page
-     with `404`;
+     Proxy runs before rendering and checks the id against an in-memory set of all post ids
+     (one `GET /posts`, refreshed hourly, stale-while-revalidate, back-off and fail-open when
+     the API is down). Probing `/post-1 … /post-1000000` costs one upstream request, not a
+     million. Unknown ids are rewritten to the not-found page with `404`;
    - **case normalisation**: rewrites match case-insensitively, so `/POST-5` is `308`-redirected
      to `/post-5`.
 
 All links are built with `routes.post(id)` / `routes.postComments(id)` (typed as `Route`;
-`typedRoutes` is on), so the URL scheme lives in one file and is covered by unit tests
-(`routes.test.ts`) and E2E tests (redirects, 404s, navigation).
+`typedRoutes` is on). The Proxy uses `matchPublicPostPath()` from the same file; its
+`matcher` is only a literal prefilter (matchers must be static). `routes.test.ts` runs the
+rewrite/redirect tables through Next's own `getPathMatch` and checks that the Proxy and the
+rewrites agree; E2E tests cover redirects, 404s and navigation.
 
 ## Rendering and data
 
@@ -79,19 +86,21 @@ All links are built with `routes.post(id)` / `routes.postComments(id)` (typed as
   network errors / 408 / 429 / 5xx (`src/lib/http.ts`); POST is never retried, so a comment
   can't be submitted twice.
 - **Home.** Page 1 doesn't depend on the URL, so it's in the prerendered static shell (the
-  HTML contains the first 12 posts). **Show More** is a `<Link href="/?page=N">`:
-  - works without JavaScript (progressive enhancement), the loaded depth is shareable and
-    survives reload;
-  - with JS it is a soft navigation (`scroll={false}`, `replace`), only the new chunk is
-    fetched — earlier chunks come from the cache and React keeps their DOM;
-  - `useLinkStatus` shows a pending state on the button, the counter has `role="status"`;
-  - each 12-post chunk is its own cached request (`_start`/`_limit`), the total comes from
-    `X-Total-Count`.
+  HTML contains the first 12 posts). **Show More** fetches exactly one page (~3 KB) from
+  `GET /api/posts?page=N` (a cacheable Route Handler: a read, so not a Server Function),
+  validates it with zod and appends it to client state:
+  - `?page=N` is mirrored with `history.replaceState` (no navigation, no server render), so a
+    reload or a shared link restores the same depth through the server-rendered path;
+  - the button is a real `<a href="/?page=N">`, so it also works without JavaScript;
+  - pending state, error with retry, double clicks ignored; the counter has `role="status"`;
+  - each 12-post page is its own cached upstream request (`_start`/`_limit`), the total comes
+    from `X-Total-Count`.
 - **Post / comments pages.** `generateStaticParams` prerenders the posts from the first feed
   page at build time; other ids are rendered on first request and cached (ISR with Cache
   Components). Params are awaited inside `<Suspense>` with skeleton fallbacks, so unknown ids
   still get an instant App Shell. The comment count on the post page streams separately.
-  Prev/next post navigation.
+  Prev/next navigation uses real neighbours from the post list (ids aren't assumed to be
+  contiguous).
 - **Comments form.** A Server Function (`actions.ts`) validated with the same zod schema on the
   server and the client; `useActionState` for pending/errors (field values are preserved on
   error), `useOptimistic` shows the comment immediately with a "Sending…" state.
@@ -109,8 +118,13 @@ All links are built with `routes.post(id)` / `routes.postComments(id)` (typed as
   `sitemap.xml`, `robots.txt`, security headers, `poweredByHeader: false`.
 - Accessibility: skip link, labelled form with `aria-invalid` / `aria-describedby`,
   `aria-live` status messages, visible focus styles, `prefers-reduced-motion`.
-- **Docker:** multi-stage (`deps` → `builder` → `runner`), `output: "standalone"`, non-root
-  user, npm and Next build cache mounts, `HEALTHCHECK`, `.dockerignore`, `docker-compose.yml`.
+- **Docker:** multi-stage (`deps` → `builder` → `runner`), `output: "standalone"` (a
+  `postbuild` step copies static assets into it, so `npm start` runs the same server as the
+  container), non-root user, npm and Next build cache mounts, `HEALTHCHECK`, `.dockerignore`,
+  `docker-compose.yml`.
+- **CI** (`.github/workflows/ci.yml`): format, lint, typecheck, unit/component tests;
+  Playwright E2E against the production build; Docker image build + container smoke test
+  (200 on post pages, real 404 on a missing post).
 
 ## Structure
 
@@ -118,18 +132,23 @@ All links are built with `routes.post(id)` / `routes.postComments(id)` (typed as
 src/
   proxy.ts                       real 404s + case normalisation for /post-* URLs
   app/
-    page.tsx                     /             feed + Show More
+    page.tsx                     /             feed (server-rendered depth from ?page=)
+    api/posts/route.ts           GET /api/posts?page=N  one page for Show More
     posts/[id]/page.tsx          /post-{id}            (via rewrite)
     posts/[id]/comments/         /post-{id}-comments   (via rewrite)
       page.tsx, comments-thread.tsx (client), actions.ts (Server Function)
     layout.tsx, error.tsx, not-found.tsx, sitemap.ts, robots.ts
-  components/                    UI: cards, Show More, header, theme toggle
+  components/                    UI: cards, Show More (load-more.tsx), header, theme toggle
   lib/
     routes.ts                    URL scheme: builders, rewrite/redirect tables, id parsing
     api.ts                       typed, cached JSONPlaceholder client (server-only)
     schemas.ts                   zod schemas → TS types
-    post-exists.ts               memoised existence check used by the Proxy
+    http.ts                      fetch with timeout + retries for idempotent requests
+    post-exists.ts               cached id set used by the Proxy
     local-comments.ts            localStorage store for the user's own comments
     text.ts                      snippets, paragraphs, paging helpers
 e2e/                             Playwright tests
+scripts/prepare-standalone.mjs   postbuild: static assets into the standalone bundle
 ```
+
+`AGENTS.md` is generated by Next.js itself (`next dev` re-creates it) for AI coding agents.
