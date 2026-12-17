@@ -28,10 +28,10 @@ ENV NODE_ENV=production \
 
 RUN addgroup -S -g 1001 nodejs && adduser -S -u 1001 -G nodejs nextjs
 
-# `output: "standalone"` traces only the files the server needs.
+# `output: "standalone"` traces only the files the server needs; the npm
+# `postbuild` step has already copied .next/static and public into it, so the
+# container runs exactly what `npm start` runs locally.
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
-COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 
 USER nextjs
 EXPOSE 3000

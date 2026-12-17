@@ -22,7 +22,8 @@ export default defineConfig({
   webServer: process.env.E2E_BASE_URL
     ? undefined
     : {
-        command: `npm run build && npx next start -p ${PORT}`,
+        command: "npm run build && npm start",
+        env: { PORT: String(PORT) },
         url: baseURL,
         timeout: 240_000,
         reuseExistingServer: !process.env.CI,
