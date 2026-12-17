@@ -52,6 +52,23 @@ export const internalToPublic = [
   },
 ];
 
+const PUBLIC_POST_PATH_RE = new RegExp(`^/post-(${POST_ID_PATTERN})(-comments)?$`, "i");
+
+export type PublicPostPath = { id: number; page: "post" | "comments"; canonical: string };
+
+/**
+ * Recognises a public post URL in any letter case (rewrites match
+ * case-insensitively) and returns its canonical lowercase form. Used by the
+ * Proxy, so the URL grammar is defined only in this file.
+ */
+export function matchPublicPostPath(pathname: string): PublicPostPath | null {
+  const match = PUBLIC_POST_PATH_RE.exec(pathname);
+  if (!match) return null;
+  const id = Number(match[1]);
+  const page = match[2] ? "comments" : "post";
+  return { id, page, canonical: page === "post" ? routes.post(id) : routes.postComments(id) };
+}
+
 /** Parses a route param into a post id, or `null` if it is not a valid one. */
 export function parsePostId(raw: string | undefined): number | null {
   if (!raw || !POST_ID_RE.test(raw)) return null;
